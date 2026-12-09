@@ -13,6 +13,10 @@
  *
  * Run:
  *   npm run test:merchant-accessibility
+ *
+ * CSV location: MERCHANT_ACCESSIBILITY_CSV overrides the OneDrive default. If the
+ * file is missing the spec registers ONE skipped test naming the path, instead of
+ * throwing during collection (which broke `npm test` on every other machine).
  */
 
 import { test, expect } from "@playwright/test";
@@ -31,12 +35,13 @@ fs.mkdirSync(SHOT_DIR,   { recursive: true });
 fs.mkdirSync("reports",  { recursive: true });
 
 // ── CSV source ────────────────────────────────────────────────────────────────
-const CSV_PATH = path.join(
+const CSV_PATH = process.env.MERCHANT_ACCESSIBILITY_CSV || path.join(
   os.homedir(),
   "OneDrive - Microsoft",
   "Desktop",
   "Merchant Testing_is_accessible.csv",
 );
+const CSV_FOUND = fs.existsSync(CSV_PATH);
 
 // ── Parse CSV ─────────────────────────────────────────────────────────────────
 // Columns: AdID(0), Brand(1), Status(2), is_accessible(3), Note(4), …
@@ -70,8 +75,8 @@ function parseCsv(filePath: string): SiteEntry[] {
   return entries;
 }
 
-const sites = parseCsv(CSV_PATH);
-log.info(`Loaded ${sites.length} sites from CSV`);
+const sites = CSV_FOUND ? parseCsv(CSV_PATH) : [];
+if (CSV_FOUND) log.info(`Loaded ${sites.length} sites from CSV`);
 
 // ── Access barrier classification ────────────────────────────────────────────
 const ACCESS_BARRIER_PATTERNS = [
@@ -114,6 +119,13 @@ const urlParams = process.env.URL_PARAMS ?? "setflight=test_traffic%2Caichat";
 test.describe.configure({ retries: 0, mode: "parallel" });
 
 test.describe("Merchant Accessibility Check", () => {
+
+  // No CSV ⇒ one visible skip that names the path (never a collection error or zero tests).
+  if (!CSV_FOUND) {
+    test("merchant CSV present", () => {
+      test.skip(true, `Merchant CSV not found: ${CSV_PATH} — set MERCHANT_ACCESSIBILITY_CSV to run this spec`);
+    });
+  }
 
   for (const site of sites) {
     const siteUrl = `https://${site.domain}?${urlParams}`;
@@ -205,6 +217,7 @@ test.describe("Merchant Accessibility Check", () => {
 
   // ── Teardown: summary + CSV export ───────────────────────────────────────
   test.afterAll(() => {
+    if (!CSV_FOUND) return;   // nothing was checked: write no report
     const accessible    = results.filter(r => r.testResult === "ACCESSIBLE");
     const nonAccessible = results.filter(r => r.testResult === "NOT_ACCESSIBLE");
 
